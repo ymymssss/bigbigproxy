@@ -1,21 +1,59 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL_DEFAULT="https://github.com/REPLACE_ME/proxy-pool.git"
+REPO_URL_DEFAULT="https://github.com/ymymssss/bigbigproxy.git"
 REPO_URL="${REPO_URL:-$REPO_URL_DEFAULT}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/opt/proxy-pool}"
 CONFIG_PATH="${CONFIG_PATH:-/usr/local/etc/proxy-pool/config.yaml}"
 PLIST_PATH="${PLIST_PATH:-$HOME/Library/LaunchAgents/com.proxy-pool.plist}"
 
+AUTO_YES="${AUTO_YES:-0}"
+
+say() { echo -e "$*"; }
+ask() {
+  local prompt="$1"
+  if [ "$AUTO_YES" = "1" ]; then
+    return 0
+  fi
+  read -r -p "$prompt [Y/n]: " ans
+  ans="${ans:-Y}"
+  case "$ans" in
+    y|Y|yes|YES) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+ensure_brew() {
+  if command -v brew >/dev/null 2>&1; then
+    return 0
+  fi
+  if ! ask "未检测到 Homebrew，是否自动安装？"; then
+    say "请先安装 Homebrew / 或自行安装 go git 后再运行脚本。"
+    exit 1
+  fi
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  if [ -x /opt/homebrew/bin/brew ]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [ -x /usr/local/bin/brew ]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  fi
+}
+
+install_go() {
+  if command -v go >/dev/null 2>&1; then
+    return 0
+  fi
+  ensure_brew
+  say "安装 Go..."
+  brew install go
+}
+
 if ! command -v git >/dev/null 2>&1; then
-  echo "git not found. Install Xcode command line tools." >&2
+  say "未检测到 git，请先安装 Xcode Command Line Tools：xcode-select --install" >&2
   exit 1
 fi
 
-if ! command -v go >/dev/null 2>&1; then
-  echo "go not found. Install Go 1.21+ first." >&2
-  exit 1
-fi
+install_go
 
 mkdir -p "$INSTALL_DIR"
 mkdir -p "$(dirname "$CONFIG_PATH")"
@@ -62,4 +100,4 @@ launchctl unload "$PLIST_PATH" >/dev/null 2>&1 || true
 launchctl load "$PLIST_PATH"
 
 echo "OK"
-echo "- logs: use Console.app or run in foreground: $INSTALL_DIR/proxy-pool -c $CONFIG_PATH"
+echo "- 日志: Console.app 或前台运行: $INSTALL_DIR/proxy-pool -c $CONFIG_PATH"
