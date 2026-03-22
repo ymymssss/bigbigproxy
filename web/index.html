@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>代理池管理</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        
+        .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 20px; border-radius: 10px; margin-bottom: 20px; }
+        .header h1 { font-size: 24px; margin-bottom: 10px; }
+        .stats { display: flex; gap: 20px; flex-wrap: wrap; }
+        .stat-card { background: rgba(255,255,255,0.2); padding: 15px 25px; border-radius: 8px; }
+        .stat-card .num { font-size: 28px; font-weight: bold; }
+        .stat-card .label { font-size: 12px; opacity: 0.9; }
+        
+        .tabs { display: flex; gap: 10px; margin-bottom: 20px; }
+        .tab { padding: 10px 20px; background: white; border: none; border-radius: 8px; cursor: pointer; transition: all 0.3s; }
+        .tab:hover { background: #667eea; color: white; }
+        .tab.active { background: #667eea; color: white; }
+        
+        .panel { background: white; border-radius: 10px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .panel-title { font-size: 18px; font-weight: 600; margin-bottom: 15px; color: #333; }
+        
+        .form-group { margin-bottom: 15px; }
+        .form-group label { display: block; margin-bottom: 5px; font-weight: 500; color: #555; }
+        .form-group input, .form-group select { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
+        .form-group textarea { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; resize: vertical; }
+        .form-group input:focus, .form-group select:focus { outline: none; border-color: #667eea; }
+        .form-group textarea:focus { outline: none; border-color: #667eea; }
+        
+        .btn { padding: 10px 20px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; transition: all 0.3s; }
+        .btn-primary { background: #667eea; color: white; }
+        .btn-primary:hover { background: #5568d3; }
+        .btn-danger { background: #e74c3c; color: white; }
+        .btn-danger:hover { background: #c0392b; }
+        .btn-sm { padding: 5px 10px; font-size: 12px; }
+        
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #f8f9fa; font-weight: 600; color: #555; }
+        .proxy-item { display: flex; align-items: center; gap: 10px; }
+        .protocol-badge { padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+        .protocol-ss { background: #3498db; color: white; }
+        .protocol-vmess { background: #9b59b6; color: white; }
+        .protocol-trojan { background: #e67e22; color: white; }
+        .protocol-http { background: #27ae60; color: white; }
+        
+        .export-config { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; }
+        .checkbox-group { display: flex; gap: 15px; flex-wrap: wrap; }
+        .checkbox-group label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+        .checkbox-group input[type="checkbox"] { width: auto; }
+        
+        .slider-container { display: flex; align-items: center; gap: 15px; }
+        .slider { flex: 1; -webkit-appearance: none; height: 6px; border-radius: 3px; background: #ddd; }
+        .slider::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #667eea; cursor: pointer; }
+        .slider-value { min-width: 50px; text-align: center; font-weight: 600; color: #667eea; }
+        
+        .generated-url { background: #f8f9fa; padding: 15px; border-radius: 6px; margin-top: 15px; word-break: break-all; font-family: monospace; font-size: 12px; }
+        
+        .loading { text-align: center; padding: 40px; color: #999; }
+        .empty { text-align: center; padding: 40px; color: #999; }
+        
+        .hidden { display: none; }
+        
+        @media (max-width: 768px) {
+            .container { padding: 10px; }
+            .stats { flex-direction: column; }
+            table { font-size: 12px; }
+            th, td { padding: 8px 5px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>代理池管理系统</h1>
+            <div class="stats">
+                <div class="stat-card">
+                    <div class="num" id="totalProxies">0</div>
+                    <div class="label">总代理数</div>
+                </div>
+                <div class="stat-card">
+                    <div class="num" id="activeProxies">0</div>
+                    <div class="label">活跃代理</div>
+                </div>
+                <div class="stat-card">
+                    <div class="num" id="totalSubs">0</div>
+                    <div class="label">订阅数量</div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="tabs">
+            <button class="tab active" onclick="showTab('proxies')">代理列表</button>
+            <button class="tab" onclick="showTab('subs')">订阅管理</button>
+            <button class="tab" onclick="showTab('export')">生成订阅</button>
+        </div>
+        
+        <div id="proxies-panel" class="panel">
+            <div class="panel-title">代理列表</div>
+            <div style="margin-bottom: 15px; display: flex; gap: 10px; flex-wrap: wrap;">
+                <input type="text" id="searchInput" placeholder="搜索代理..." style="flex: 1; min-width: 200px;" oninput="filterProxies()">
+                <select id="protocolFilter" onchange="filterProxies()">
+                    <option value="">全部协议</option>
+                    <option value="ss">Shadowsocks</option>
+                    <option value="vmess">VMess</option>
+                    <option value="trojan">Trojan</option>
+                    <option value="http">HTTP</option>
+                </select>
+                <button class="btn btn-primary" onclick="refreshStats()">刷新</button>
+                <button class="btn btn-primary" onclick="checkAllProxies(this)">一键测试全部</button>
+            </div>
+            <div id="proxiesList">
+                <div class="loading">加载中...</div>
+            </div>
+        </div>
+        
+        <div id="subs-panel" class="panel hidden">
+            <div class="panel-title">订阅管理</div>
+            <div class="form-group">
+                <label>订阅名称</label>
+                <input type="text" id="subName" placeholder="例如: 我的机场">
+            </div>
+            <div class="form-group">
+                <label>订阅链接</label>
+                <input type="text" id="subUrl" placeholder="https://...">
+            </div>
+            <button class="btn btn-primary" onclick="addSubscribe()">添加订阅</button>
+            <button class="btn btn-primary" onclick="refreshAllSubs()">刷新全部</button>
+            
+            <hr style="margin: 20px 0; border: none; border-top: 1px solid #eee;">
+            
+            <div class="panel-title">批量导入订阅</div>
+            <div class="form-group">
+                <label>订阅链接列表 (每行一个)</label>
+                <textarea id="bulkSubs" rows="5" placeholder="每行一个订阅链接，格式: 名称|链接
+例如:
+我的机场|https://example.com/sub
+备用节点|https://another.com/clash"></textarea>
+            </div>
+            <button class="btn btn-primary" onclick="bulkAddSubs()">批量导入</button>
+            
+            <div id="subsList" style="margin-top: 20px;">
+                <div class="loading">加载中...</div>
+            </div>
+        </div>
+        
+        <div id="export-panel" class="panel hidden">
+            <div class="panel-title">生成订阅链接</div>
+            <div class="export-config">
+                <div class="form-group">
+                    <label>订阅格式</label>
+                    <select id="exportFormat">
+                        <option value="clash">Clash</option>
+                        <option value="surge">Surge</option>
+                        <option value="proxy">原始节点</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>协议过滤</label>
+                    <div class="checkbox-group">
+                        <label><input type="checkbox" value="ss" checked> SS</label>
+                        <label><input type="checkbox" value="vmess" checked> VMess</label>
+                        <label><input type="checkbox" value="trojan" checked> Trojan</label>
+                    </div>
+                </div>
+            </div>
+            <div class="form-group" style="margin-top: 15px;">
+                <label>评分阈值</label>
+                <div class="slider-container">
+                    <input type="range" class="slider" id="scoreSlider" min="0" max="100" value="0" oninput="updateSliderValue()">
+                    <span class="slider-value" id="scoreValue">0</span>
+                </div>
+            </div>
+            <div class="export-config">
+                <div class="form-group">
+                    <label>最大节点数</label>
+                    <input type="number" id="exportLimit" placeholder="留空表示全部">
+                </div>
+                <div class="form-group">
+                    <label>地区筛选</label>
+                    <select id="exportCountry">
+                        <option value="">全部</option>
+                        <option value="香港">香港</option>
+                        <option value="台湾">台湾</option>
+                        <option value="日本">日本</option>
+                        <option value="美国">美国</option>
+                        <option value="新加坡">新加坡</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>订阅密钥 (可选)</label>
+                    <input type="text" id="exportToken" placeholder="用于验证">
+                </div>
+            </div>
+            <button class="btn btn-primary" onclick="generateExportUrl()" style="margin-top: 15px;">生成订阅链接</button>
+            <div id="generatedUrl" class="generated-url hidden"></div>
+            <button class="btn btn-primary" id="copyBtn" onclick="copyUrl()" style="margin-top: 10px;" hidden>复制链接</button>
+        </div>
+    </div>
+    
+    <script>
+        let allProxies = [];
+        
+        function showTab(tab) {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden'));
+            
+            if (tab === 'proxies') {
+                document.querySelector('.tab:nth-child(1)').classList.add('active');
+                document.getElementById('proxies-panel').classList.remove('hidden');
+            } else if (tab === 'subs') {
+                document.querySelector('.tab:nth-child(2)').classList.add('active');
+                document.getElementById('subs-panel').classList.remove('hidden');
+                loadSubscribes();
+            } else if (tab === 'export') {
+                document.querySelector('.tab:nth-child(3)').classList.add('active');
+                document.getElementById('export-panel').classList.remove('hidden');
+            }
+        }
+        
+        async function refreshStats() {
+            try {
+                const t = Date.now();
+                const res = await fetch('/api/stats?t=' + t);
+                const data = await res.json();
+                document.getElementById('totalProxies').textContent = data.total || 0;
+                document.getElementById('activeProxies').textContent = data.active || 0;
+                
+                const subRes = await fetch('/api/subs?t=' + t);
+                const subData = await subRes.json();
+                document.getElementById('totalSubs').textContent = (subData.subscribes || []).length;
+                
+                await loadProxies();
+            } catch (e) {
+                console.error(e);
+            }
+        }
+        
+        async function loadProxies() {
+            try {
+                const res = await fetch('/api/proxies?t=' + Date.now());
+                const data = await res.json();
+                allProxies = data.proxies || [];
+                filterProxies();
+            } catch (e) {
+                document.getElementById('proxiesList').innerHTML = '<div class="empty">加载失败</div>';
+            }
+        }
+        
+        function renderProxies(proxies) {
+            if (proxies.length === 0) {
+                document.getElementById('proxiesList').innerHTML = '<div class="empty">暂无代理</div>';
+                return;
+            }
+            
+            let html = '<table><thead><tr><th>协议</th><th>节点</th><th>延迟</th><th>评分</th><th>成功率</th><th>操作</th></tr></thead><tbody>';
+            proxies.forEach(p => {
+                html += `<tr>
+                    <td><span class="protocol-badge protocol-${p.protocol}">${p.protocol.toUpperCase()}</span></td>
+                    <td>
+                        <div class="proxy-item">
+                            <span>${p.host}:${p.port}</span>
+                            ${p.name ? `<small style="color:#999">${p.name}</small>` : ''}
+                        </div>
+                    </td>
+                    <td>${p.latency > 0 ? p.latency + 'ms' : '-'}</td>
+                    <td><strong>${p.score.toFixed(2)}</strong></td>
+                    <td>${(p.success_rate * 100).toFixed(0)}%</td>
+                    <td>
+                        <button class="btn btn-primary btn-sm" onclick="checkOneProxy('${p.id}', this)">测试</button>
+                        <button class="btn btn-danger btn-sm" onclick="deleteProxy('${p.id}')">删除</button>
+                    </td>
+                </tr>`;
+            });
+            html += '</tbody></table>';
+            document.getElementById('proxiesList').innerHTML = html;
+        }
+        
+        function filterProxies() {
+            const search = document.getElementById('searchInput').value.toLowerCase();
+            const protocol = document.getElementById('protocolFilter').value;
+            
+            const filtered = allProxies.filter(p => {
+                const matchSearch = !search || p.host.includes(search) || (p.name && p.name.toLowerCase().includes(search));
+                const matchProtocol = !protocol || p.protocol === protocol;
+                return matchSearch && matchProtocol;
+            });
+            
+            renderProxies(filtered);
+        }
+        
+        async function deleteProxy(id) {
+            if (!confirm('确定删除?')) return;
+            await fetch(`/api/proxy/${id}`, { method: 'DELETE' });
+            refreshStats();
+        }
+
+        async function checkOneProxy(id, btn) {
+            const old = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '测试中...';
+            try {
+                const res = await fetch(`/api/proxy/${id}/check`, { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) {
+                    alert('测试失败: ' + (data.error || '未知错误'));
+                } else {
+                    alert(`测试结果: ${data.success ? '可用' : '不可用'}\n延迟: ${data.latency}ms`);
+                }
+            } catch (e) {
+                alert('测试失败: ' + e.message);
+            }
+            btn.disabled = false;
+            btn.textContent = old;
+            await refreshStats();
+        }
+
+        async function checkAllProxies(btn) {
+            const old = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '测试中...';
+            try {
+                const res = await fetch('/api/proxies/check-all', { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) {
+                    alert('启动失败: ' + (data.error || '未知错误'));
+                } else {
+                    alert('已开始测试 ' + (data.count || 0) + ' 个代理，稍后会自动刷新。');
+                    // Poll a few times to surface updated latency/score.
+                    let left = 10;
+                    const timer = setInterval(async () => {
+                        await refreshStats();
+                        left--;
+                        if (left <= 0) {
+                            clearInterval(timer);
+                        }
+                    }, 3000);
+                }
+            } catch (e) {
+                alert('启动失败: ' + e.message);
+            }
+            btn.disabled = false;
+            btn.textContent = old;
+        }
+        
+        async function loadSubscribes() {
+            try {
+                const res = await fetch('/api/subs?t=' + Date.now());
+                const data = await res.json();
+                const subs = data.subscribes || [];
+                
+                if (subs.length === 0) {
+                    document.getElementById('subsList').innerHTML = '<div class="empty">暂无订阅</div>';
+                    return;
+                }
+                
+                let html = '<table><thead><tr><th>名称</th><th>类型</th><th>节点数</th><th>最后更新</th><th>操作</th></tr></thead><tbody>';
+                subs.forEach(s => {
+                    html += `<tr>
+                        <td>${s.name}</td>
+                        <td>${s.type}</td>
+                        <td>${s.proxy_count}</td>
+                        <td>${new Date(s.last_fetch).toLocaleString()}</td>
+                        <td>
+                            <button class="btn btn-primary btn-sm" onclick="refreshSub('${s.id}')">刷新</button>
+                            <button class="btn btn-danger btn-sm" onclick="deleteSub('${s.id}')">删除</button>
+                        </td>
+                    </tr>`;
+                });
+                html += '</tbody></table>';
+                document.getElementById('subsList').innerHTML = html;
+            } catch (e) {
+                document.getElementById('subsList').innerHTML = '<div class="empty">加载失败</div>';
+            }
+        }
+        
+        async function addSubscribe() {
+            const name = document.getElementById('subName').value;
+            const url = document.getElementById('subUrl').value;
+            
+            if (!url) {
+                alert('请填写订阅链接');
+                return;
+            }
+            
+            const res = await fetch('/api/subs', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name, url })
+            });
+            
+            if (res.ok) {
+                document.getElementById('subName').value = '';
+                document.getElementById('subUrl').value = '';
+                loadSubscribes();
+                refreshStats();
+                alert('添加成功');
+            } else {
+                alert('添加失败');
+            }
+        }
+        
+        async function refreshSub(id) {
+            const btn = event.target;
+            btn.disabled = true;
+            btn.textContent = '刷新中...';
+            try {
+                const res = await fetch(`/api/subs/${id}/refresh`, { method: 'POST' });
+                if (res.ok) {
+                    await loadSubscribes();
+                    await refreshStats();
+                } else {
+                    const data = await res.json();
+                    alert('刷新失败: ' + (data.error || '未知错误'));
+                }
+            } catch (e) {
+                alert('刷新失败: ' + e.message);
+            }
+            btn.disabled = false;
+            btn.textContent = '刷新';
+        }
+        
+        async function refreshAllSubs() {
+            const btn = event.target;
+            btn.disabled = true;
+            btn.textContent = '刷新全部中...';
+            try {
+                const res = await fetch('/api/subs/refresh-all', { method: 'POST' });
+                const data = await res.json();
+                await loadSubscribes();
+                await refreshStats();
+                alert('刷新完成，共导入 ' + (data.count || 0) + ' 个代理');
+            } catch (e) {
+                alert('刷新失败: ' + e.message);
+            }
+            btn.disabled = false;
+            btn.textContent = '刷新全部';
+        }
+        
+        async function bulkAddSubs() {
+            const text = document.getElementById('bulkSubs').value.trim();
+            if (!text) {
+                alert('请输入订阅链接');
+                return;
+            }
+            
+            const lines = text.split('\n').filter(line => line.trim());
+            let success = 0, failed = 0;
+            
+            for (const line of lines) {
+                const raw = line.trim();
+                const parts = raw.split('|').map(p => p.trim()).filter(Boolean);
+
+                let name = '';
+                let url = '';
+                if (parts.length >= 2) {
+                    const a = parts[0];
+                    const b = parts[1];
+                    if (a.startsWith('http://') || a.startsWith('https://')) {
+                        url = a;
+                        name = b;
+                    } else if (b.startsWith('http://') || b.startsWith('https://')) {
+                        name = a;
+                        url = b;
+                    } else {
+                        url = a;
+                        name = b;
+                    }
+                } else {
+                    url = raw;
+                }
+
+                if (!name) {
+                    name = '批量导入-' + (success + failed + 1);
+                }
+                
+                if (!url) continue;
+                
+                try {
+                    const res = await fetch('/api/subs', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name, url })
+                    });
+                    if (res.ok) {
+                        success++;
+                    } else {
+                        failed++;
+                    }
+                } catch (e) {
+                    failed++;
+                }
+            }
+            
+            document.getElementById('bulkSubs').value = '';
+            await loadSubscribes();
+            await refreshStats();
+            alert(`批量导入完成: 成功 ${success} 个, 失败 ${failed} 个`);
+        }
+        
+        async function deleteSub(id) {
+            if (!confirm('确定删除?')) return;
+            await fetch(`/api/subs/${id}`, { method: 'DELETE' });
+            loadSubscribes();
+            refreshStats();
+        }
+        
+        function updateSliderValue() {
+            document.getElementById('scoreValue').textContent = document.getElementById('scoreSlider').value;
+        }
+        
+        function generateExportUrl() {
+            const format = document.getElementById('exportFormat').value;
+            const protocols = Array.from(document.querySelectorAll('.checkbox-group input:checked')).map(c => c.value);
+            const scoreMin = document.getElementById('scoreSlider').value;
+            const limit = document.getElementById('exportLimit').value;
+            const country = document.getElementById('exportCountry').value;
+            const token = document.getElementById('exportToken').value;
+            
+            let params = [`format=${format}`];
+            if (protocols.length > 0) params.push(`protocols=${protocols.join(',')}`);
+            if (scoreMin > 0) params.push(`score_min=${scoreMin}`);
+            if (limit) params.push(`limit=${limit}`);
+            if (country) params.push(`country=${encodeURIComponent(country)}`);
+            if (token) params.push(`token=${encodeURIComponent(token)}`);
+            
+            const baseUrl = window.location.origin;
+            const url = `${baseUrl}/api/export?${params.join('&')}`;
+            
+            document.getElementById('generatedUrl').textContent = url;
+            document.getElementById('generatedUrl').classList.remove('hidden');
+            document.getElementById('copyBtn').hidden = false;
+        }
+        
+        function copyUrl() {
+            const url = document.getElementById('generatedUrl').textContent;
+            navigator.clipboard.writeText(url);
+            alert('已复制到剪贴板');
+        }
+        
+        refreshStats();
+    </script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+# Binaries
+/proxy-pool
+
+# Local config (use config.example.yaml)
+/config.yaml
+
+# Local data
+/data/
+*.db
+
+# Logs
+*.log
+
+# OS junk
+.DS_Store
+
+# Editor
+.idea/
+.vscode/
+
+# Scratch
+/test_parse.go

@@ -1,0 +1,45 @@
+server:
+  host: "0.0.0.0"
+  port: 8080
+  secret: "change-this-secret-key"
+
+gateway:
+  enabled: true
+  listen_host: "0.0.0.0"
+  socks5_port: 1080
+  public_host: ""        # optional: domain/ip for clients to reach this machine
+  username: ""
+  password: ""
+  mode: "best"          # best | rotate | per_request
+  rotate_interval: 5m
+
+database:
+  path: "./data/proxy.db"
+
+checker:
+  target_url: "https://www.google.com"
+  timeout: 5000
+  concurrency: 50
+  interval: 300
+  delete_after_failures: 2
+
+scorer:
+  latency_weight: 0.4
+  success_rate_weight: 0.4
+  stability_weight: 0.2
+  max_latency: 5000
+
+importer:
+  concurrency: 10
+  refresh_interval: 24h
+
+subscribes:
+  - name: "default"
+    url: ""
+    enabled: false
+
+free_proxies:
+  enabled: true
+  sources:
+    - "https://www.proxy-list.download/api/v1/get?type=http"
+    - "https://www.proxy-list.download/api/v1/get?type=https"
