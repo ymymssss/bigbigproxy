@@ -58,6 +58,7 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	{
 		api.GET("/proxies", h.GetProxies)
 		api.POST("/proxies/check-all", h.CheckAllProxies)
+		api.GET("/proxies/check-all/status", h.CheckAllStatus)
 		api.GET("/proxy/:id", h.GetProxy)
 		api.GET("/proxy/random", h.GetRandomProxy)
 		api.POST("/proxy", h.AddProxy)
@@ -82,14 +83,23 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 }
 
 func (h *Handler) CheckAllProxies(c *gin.Context) {
-	proxies, err := h.storage.GetAllProxies()
+	concurrency := 5
+	if q := c.Query("concurrency"); q != "" {
+		if v, err := strconv.Atoi(q); err == nil {
+			concurrency = v
+		}
+	}
+	st, err := h.checker.StartCheckAll(concurrency)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(409, st)
 		return
 	}
+	c.JSON(200, st)
+}
 
-	go h.checker.CheckAll()
-	c.JSON(200, gin.H{"message": "started", "count": len(proxies)})
+func (h *Handler) CheckAllStatus(c *gin.Context) {
+	st := h.checker.GetCheckAllStatus()
+	c.JSON(200, st)
 }
 
 func (h *Handler) Index(c *gin.Context) {

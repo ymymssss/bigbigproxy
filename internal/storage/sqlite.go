@@ -3,6 +3,7 @@ package storage
 import (
 	"crypto/md5"
 	"fmt"
+	"strings"
 	"os"
 	"path/filepath"
 	"sync"
@@ -55,7 +56,23 @@ func NewStorage() *Storage {
 }
 
 func (s *Storage) AddProxy(proxy *models.Proxy) error {
-	proxy.GenerateID()
+    // Ensure the proxy has a unique display name across the pool
+    baseName := proxy.Name
+    if strings.TrimSpace(baseName) == "" {
+        baseName = fmt.Sprintf("%s-%s:%d", proxy.Protocol, proxy.Host, proxy.Port)
+    }
+    name := baseName
+    for i := 1; ; i++ {
+        var existing models.Proxy
+        if err := GetDB().Where("name = ?", name).First(&existing).Error; err != nil {
+            // not found -> unique
+            break
+        }
+        name = fmt.Sprintf("%s-%d", baseName, i)
+    }
+    proxy.Name = name
+
+    proxy.GenerateID()
 	if proxy.CreatedAt.IsZero() {
 		proxy.CreatedAt = time.Now()
 	}

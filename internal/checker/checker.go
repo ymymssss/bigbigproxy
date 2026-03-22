@@ -11,10 +11,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	sscore "github.com/shadowsocks/go-shadowsocks2/core"
@@ -34,6 +34,21 @@ type Checker struct {
 	storage  *storage.Storage
 	stopCh   chan struct{}
 	running  int32
+
+	statusMu sync.RWMutex
+	status   CheckAllStatus
+}
+
+type CheckAllStatus struct {
+	Running     bool      `json:"running"`
+	Total       int64     `json:"total"`
+	Done        int64     `json:"done"`
+	Success     int64     `json:"success"`
+	Fail        int64     `json:"fail"`
+	Concurrency int       `json:"concurrency"`
+	StartedAt   time.Time `json:"started_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Message     string    `json:"message,omitempty"`
 }
 
 func NewChecker(cfg *config.CheckerConfig, s *scorer.Scorer) *Checker {
@@ -64,22 +79,82 @@ func (c *Checker) Start() {
 	}()
 }
 
+func (c *Checker) GetCheckAllStatus() CheckAllStatus {
+	c.statusMu.RLock()
+	defer c.statusMu.RUnlock()
+	return c.status
+}
+
+// StartCheckAll starts a background full check with a specified concurrency.
+// Returns current status. If another run is active, returns an error.
+func (c *Checker) StartCheckAll(concurrency int) (CheckAllStatus, error) {
+	if concurrency <= 0 {
+		concurrency = 5
+	}
+	if concurrency > 50 {
+		concurrency = 50
+	}
+	if !atomic.CompareAndSwapInt32(&c.running, 0, 1) {
+		st := c.GetCheckAllStatus()
+		st.Message = "already running"
+		return st, fmt.Errorf("check-all already running")
+	}
+
+	now := time.Now()
+	c.statusMu.Lock()
+	c.status = CheckAllStatus{
+		Running:     true,
+		Total:       0,
+		Done:        0,
+		Success:     0,
+		Fail:        0,
+		Concurrency: concurrency,
+		StartedAt:   now,
+		UpdatedAt:   now,
+		Message:     "started",
+	}
+	c.statusMu.Unlock()
+
+	go func() {
+		defer atomic.StoreInt32(&c.running, 0)
+		c.runCheckAll(concurrency)
+		c.statusMu.Lock()
+		c.status.Running = false
+		c.status.UpdatedAt = time.Now()
+		c.status.Message = "finished"
+		c.statusMu.Unlock()
+	}()
+
+	return c.GetCheckAllStatus(), nil
+}
+
 func (c *Checker) Stop() {
 	close(c.stopCh)
 }
 
 func (c *Checker) CheckAll() {
-	if !atomic.CompareAndSwapInt32(&c.running, 0, 1) {
-		return
-	}
-	defer atomic.StoreInt32(&c.running, 0)
+	// Periodic background check. Uses configured concurrency.
+	// We intentionally run periodic checks at a low concurrency to avoid
+	// hammering the network/CPU.
+	_, _ = c.StartCheckAll(5)
+}
 
+func (c *Checker) runCheckAll(concurrency int) {
 	proxies, err := c.storage.GetAllProxies()
 	if err != nil {
+		c.statusMu.Lock()
+		c.status.Message = "failed to list proxies"
+		c.status.UpdatedAt = time.Now()
+		c.statusMu.Unlock()
 		return
 	}
 
-	semaphore := make(chan struct{}, c.cfg.Concurrency)
+	c.statusMu.Lock()
+	c.status.Total = int64(len(proxies))
+	c.status.UpdatedAt = time.Now()
+	c.statusMu.Unlock()
+
+	semaphore := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 
 	for _, p := range proxies {
@@ -95,6 +170,16 @@ func (c *Checker) CheckAll() {
 				c.deleteIfTooManyFails(proxy.ID)
 			}
 			_ = c.scorer.UpdateScore(proxy.ID)
+
+			c.statusMu.Lock()
+			c.status.Done++
+			if success {
+				c.status.Success++
+			} else {
+				c.status.Fail++
+			}
+			c.status.UpdatedAt = time.Now()
+			c.statusMu.Unlock()
 		}(p)
 	}
 

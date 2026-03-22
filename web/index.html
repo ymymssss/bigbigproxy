@@ -59,6 +59,15 @@
         .slider-value { min-width: 50px; text-align: center; font-weight: 600; color: #667eea; }
         
         .generated-url { background: #f8f9fa; padding: 15px; border-radius: 6px; margin-top: 15px; word-break: break-all; font-family: monospace; font-size: 12px; }
+
+        .progress-box { background: #f8f9fa; border: 1px solid #eee; padding: 12px; border-radius: 10px; margin-bottom: 12px; }
+        .progress-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+        .progress-title { font-weight: 600; color: #333; }
+        .progress-meta { color: #666; font-size: 12px; }
+        .progressbar { width: 100%; height: 10px; background: #e9ecef; border-radius: 999px; overflow: hidden; margin-top: 8px; }
+        .progressbar > div { height: 100%; width: 0%; background: linear-gradient(90deg, #667eea, #56ccf2); transition: width 0.2s ease; }
+
+        .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
         
         .loading { text-align: center; padding: 40px; color: #999; }
         .empty { text-align: center; padding: 40px; color: #999; }
@@ -68,8 +77,12 @@
         @media (max-width: 768px) {
             .container { padding: 10px; }
             .stats { flex-direction: column; }
+            .tabs { flex-wrap: wrap; }
+            .tab { flex: 1; min-width: 100px; }
             table { font-size: 12px; }
             th, td { padding: 8px 5px; }
+            .btn { width: 100%; }
+            .btn.btn-sm { width: auto; }
         }
     </style>
 </head>
@@ -112,6 +125,14 @@
                 </select>
                 <button class="btn btn-primary" onclick="refreshStats()">刷新</button>
                 <button class="btn btn-primary" onclick="checkAllProxies(this)">一键测试全部</button>
+            </div>
+
+            <div id="checkAllBox" class="progress-box hidden">
+                <div class="progress-row">
+                    <div class="progress-title">全量测试进度</div>
+                    <div class="progress-meta" id="checkAllMeta">-</div>
+                </div>
+                <div class="progressbar"><div id="checkAllBar"></div></div>
             </div>
             <div id="proxiesList">
                 <div class="loading">加载中...</div>
@@ -257,7 +278,7 @@
                 return;
             }
             
-            let html = '<table><thead><tr><th>协议</th><th>节点</th><th>延迟</th><th>评分</th><th>成功率</th><th>操作</th></tr></thead><tbody>';
+            let html = '<div class="table-wrap"><table><thead><tr><th>协议</th><th>节点</th><th>延迟</th><th>评分</th><th>成功率</th><th>操作</th></tr></thead><tbody>';
             proxies.forEach(p => {
                 html += `<tr>
                     <td><span class="protocol-badge protocol-${p.protocol}">${p.protocol.toUpperCase()}</span></td>
@@ -276,7 +297,7 @@
                     </td>
                 </tr>`;
             });
-            html += '</tbody></table>';
+            html += '</tbody></table></div>';
             document.getElementById('proxiesList').innerHTML = html;
         }
         
@@ -324,27 +345,60 @@
             btn.disabled = true;
             btn.textContent = '测试中...';
             try {
-                const res = await fetch('/api/proxies/check-all', { method: 'POST' });
+                const res = await fetch('/api/proxies/check-all?concurrency=5', { method: 'POST' });
                 const data = await res.json();
-                if (!res.ok) {
-                    alert('启动失败: ' + (data.error || '未知错误'));
-                } else {
-                    alert('已开始测试 ' + (data.count || 0) + ' 个代理，稍后会自动刷新。');
-                    // Poll a few times to surface updated latency/score.
-                    let left = 10;
-                    const timer = setInterval(async () => {
-                        await refreshStats();
-                        left--;
-                        if (left <= 0) {
-                            clearInterval(timer);
-                        }
-                    }, 3000);
+
+                // 409 means already running; we still show progress.
+                if (!res.ok && res.status !== 409) {
+                    alert('启动失败: ' + (data.error || data.message || '未知错误'));
+                    return;
                 }
+
+                document.getElementById('checkAllBox').classList.remove('hidden');
+                await pollCheckAllStatus(true);
             } catch (e) {
                 alert('启动失败: ' + e.message);
             }
             btn.disabled = false;
             btn.textContent = old;
+        }
+
+        let checkAllTimer = null;
+        async function pollCheckAllStatus(forceStart) {
+            if (checkAllTimer && forceStart) {
+                clearInterval(checkAllTimer);
+                checkAllTimer = null;
+            }
+
+            const updateOnce = async () => {
+                const res = await fetch('/api/proxies/check-all/status?t=' + Date.now());
+                const st = await res.json();
+                const total = st.total || 0;
+                const done = st.done || 0;
+                const ok = st.success || 0;
+                const fail = st.fail || 0;
+                const running = !!st.running;
+                const conc = st.concurrency || 0;
+
+                const percent = total > 0 ? Math.min(100, Math.round(done * 100 / total)) : 0;
+                document.getElementById('checkAllBar').style.width = percent + '%';
+                document.getElementById('checkAllMeta').textContent = `${percent}%  (${done}/${total})  成功 ${ok}  失败 ${fail}  并发 ${conc}`;
+
+                if (!running && total > 0) {
+                    clearInterval(checkAllTimer);
+                    checkAllTimer = null;
+                    // one more refresh to show latest scores
+                    await refreshStats();
+                    setTimeout(() => {
+                        document.getElementById('checkAllBox').classList.add('hidden');
+                    }, 1500);
+                }
+            };
+
+            await updateOnce();
+            if (!checkAllTimer) {
+                checkAllTimer = setInterval(updateOnce, 800);
+            }
         }
         
         async function loadSubscribes() {
